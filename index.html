@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>动态捕食蜥蜴 - JavaScript 交互</title>
+    <style>
+        body {
+            margin: 0;
+            background: #0f1a0f;
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="lizardCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('lizardCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // 初始化画布尺寸
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 鼠标交互
+        let mouse = { x: canvas.width / 2, y: canvas.height / 2 };
+        window.addEventListener('mousemove', e => {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+        });
+
+        // --- 苍蝇类 ---
+        class Fly {
+            constructor() {
+                this.reset();
+            }
+            reset() {
+                this.x = Math.random() * canvas.width;
+                this.y = Math.random() * canvas.height;
+                this.angle = Math.random() * Math.PI * 2;
+            }
+            update() {
+                this.angle += (Math.random() - 0.5) * 0.5;
+                this.x += Math.cos(this.angle) * 3;
+                this.y += Math.sin(this.angle) * 3;
+                if (this.x < 0 || this.x > canvas.width) this.angle = Math.PI - this.angle;
+                if (this.y < 0 || this.y > canvas.height) this.angle = -this.angle;
+            }
+            draw() {
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(this.x - 4, this.y - 4, 8, 8);
+            }
+        }
+
+        // --- 四肢类 ---
+        class Leg {
+            constructor(side, anchorIdx) {
+                this.side = side;
+                this.anchorIdx = anchorIdx;
+                this.currentPos = { x: 0, y: 0 };
+                this.targetPos = { x: 0, y: 0 };
+                this.isMoving = false;
+                this.lift = 0;
+            }
+
+            update(segments) {
+                const anchor = segments[this.anchorIdx];
+                const angle = anchor.angle + (Math.PI / 1.8) * this.side;
+                const idealX = anchor.x + Math.cos(angle) * 45;
+                const idealY = anchor.y + Math.sin(angle) * 45;
+
+                const dist = Math.hypot(this.currentPos.x - idealX, this.currentPos.y - idealY);
+
+                if (dist > 60 && !this.isMoving) {
+                    this.targetPos = {
+                        x: idealX + Math.cos(anchor.angle) * 40,
+                        y: idealY + Math.sin(anchor.angle) * 40
+                    };
+                    this.isMoving = true;
+                }
+
+                if (this.isMoving) {
+                    this.currentPos.x += (this.targetPos.x - this.currentPos.x) * 0.2;
+                    this.currentPos.y += (this.targetPos.y - this.currentPos.y) * 0.2;
+                    const moveDist = Math.hypot(this.currentPos.x - this.targetPos.x, this.currentPos.y - this.targetPos.y);
+                    this.lift = Math.sin((moveDist / 40) * Math.PI) * 12;
+                    if (moveDist < 2) { this.isMoving = false; this.lift = 0; }
+                }
+            }
+
+            draw(segments) {
+                const anchor = segments[this.anchorIdx];
+                const bend = 15 * this.side;
+                const midX = (anchor.x + this.currentPos.x) / 2 + Math.cos(anchor.angle + Math.PI / 2) * bend;
+                const midY = (anchor.y + this.currentPos.y) / 2 + Math.sin(anchor.angle + Math.PI / 2) * bend;
+
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+                ctx.lineWidth = 4;
+                ctx.moveTo(anchor.x, anchor.y + 5);
+                ctx.lineTo(this.currentPos.x, this.currentPos.y + 5);
+                ctx.stroke();
+
+                ctx.strokeStyle = '#2d5a27';
+                ctx.lineWidth = 8 + this.lift / 2;
+                ctx.beginPath();
+                ctx.moveTo(anchor.x, anchor.y);
+                ctx.lineTo(midX, midY - this.lift);
+                ctx.stroke();
+
+                ctx.lineWidth = 5 + this.lift / 2;
+                ctx.beginPath();
+                ctx.moveTo(midX, midY - this.lift);
+                ctx.lineTo(this.currentPos.x, this.currentPos.y - this.lift);
+                ctx.stroke();
+
+                this.drawFoot(this.currentPos.x, this.currentPos.y - this.lift, anchor.angle);
+            }
+
+            drawFoot(x, y, angle) {
+                ctx.save();
+                ctx.translate(x, y);
+                ctx.rotate(angle);
+                ctx.strokeStyle = '#1e3d1a';
+                ctx.lineWidth = 2;
+                for (let i = -1; i <= 1; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    const toeAngle = i * 0.6;
+                    ctx.lineTo(Math.cos(toeAngle) * 12, Math.sin(toeAngle) * 12);
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+        }
+
+        // --- 身体段类 ---
+        class Segment {
+            constructor(x, y, size) {
+                this.x = x; this.y = y; this.size = size; this.angle = 0;
+            }
+            update(tX, tY) {
+                const dx = tX - this.x;
+                const dy = tY - this.y;
+                this.angle = Math.atan2(dy, dx);
+                if (Math.hypot(dx, dy) > 15) {
+                    this.x = tX - Math.cos(this.angle) * 15;
+                    this.y = tY - Math.sin(this.angle) * 15;
+                }
+            }
+        }
+
+        // 初始化对象
+        const fly = new Fly();
+        const segments = [];
+        for (let i = 0; i < 25; i++) segments.push(new Segment(canvas.width / 2, canvas.height / 2, 12 - i * 0.4));
+        const legs = [new Leg(-1, 4), new Leg(1, 4), new Leg(-1, 15), new Leg(1, 15)];
+
+        let tongueActive = false;
+        let tongueProgress = 0;
+        let tongueTarget = { x: 0, y: 0 };
+
+        function animate() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            fly.update();
+            fly.draw();
+
+            // 更新身体
+            segments[0].update(mouse.x, mouse.y);
+            for (let i = 1; i < segments.length; i++) {
+                segments[i].update(segments[i - 1].x, segments[i - 1].y);
+            }
+            legs.forEach(leg => leg.update(segments));
+
+            // 绘制腿
+            legs.forEach(leg => leg.draw(segments));
+
+            // 舌头逻辑
+            const head = segments[0];
+            const distToFly = Math.hypot(head.x - fly.x, head.y - fly.y);
+            if (distToFly < 200 && !tongueActive) {
+                tongueActive = true;
+                tongueTarget = { x: fly.x, y: fly.y };
+            }
+
+            if (tongueActive) {
+                tongueProgress += 0.15;
+                const ease = 1 - Math.pow(1 - Math.min(tongueProgress, 1), 3); // 缓动
+                const tx = head.x + (tongueTarget.x - head.x) * ease;
+                const ty = head.y + (tongueTarget.y - head.y) * ease;
+
+                ctx.strokeStyle = '#ff80ab';
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.moveTo(head.x, head.y);
+                ctx.lineTo(tx, ty);
+                ctx.stroke();
+
+                if (tongueProgress >= 1) {
+                    if (Math.hypot(tx - fly.x, ty - fly.y) < 20) fly.reset();
+                    tongueActive = false;
+                    tongueProgress = 0;
+                }
+            }
+
+            // 绘制身体
+            segments.forEach((seg, i) => {
+                ctx.save();
+                ctx.translate(seg.x, seg.y);
+                ctx.rotate(seg.angle);
+                const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, seg.size + 5);
+                grad.addColorStop(0, '#558b2f');
+                grad.addColorStop(1, '#2e7d32');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                let r = Math.max(2, Math.sin((i / 20) * Math.PI) * seg.size + 3);
+                ctx.ellipse(0, 0, r * 1.2, r, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (i === 0) { // 眼睛
+                    ctx.fillStyle = 'white';
+                    ctx.beginPath(); ctx.arc(6, -6, 4, 0, 7); ctx.fill();
+                    ctx.beginPath(); ctx.arc(6, 6, 4, 0, 7); ctx.fill();
+                    ctx.fillStyle = 'black';
+                    ctx.beginPath(); ctx.arc(8, -6, 2, 0, 7); ctx.fill();
+                    ctx.beginPath(); ctx.arc(8, 6, 2, 0, 7); ctx.fill();
+                }
+                ctx.restore();
+            });
+
+            requestAnimationFrame(animate);
+        }
+
+        // 首次启动脚部位置初始化
+        legs.forEach(leg => {
+            leg.currentPos.x = canvas.width / 2;
+            leg.currentPos.y = canvas.height / 2;
+        });
+
+        animate();
+    </script>
+</body>
+
+</html>
